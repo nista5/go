@@ -1,37 +1,105 @@
+
 name: Fetch Sports Events
 
 on:
-  workflow_dispatch:          # ম্যানুয়াল রান
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: fetch-sports-events
+  cancel-in-progress: false
 
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+    timeout-minutes: 10
 
+    steps:
+      # 1. Checkout Private Repository
+      - name: Checkout Private Repository
+        uses: actions/checkout@v4
+        with:
+          repository: nista5/go-private
+          token: ${{ secrets.PRIVATE_SYNC_TOKEN }}
+          path: private-source
+          persist-credentials: true
+          fetch-depth: 0
+
+      # 2. Setup Python
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
+      # 3. Install Dependencies
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        working-directory: private-source
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
+      # 4. Check Private Script
+      - name: Check Private Script
+        run: |
+          test -f private-source/fetch_events.py
+          echo "Private script found."
+
+      # 5. Fetch Events
       - name: Fetch events
-        run: python fetch_events.py
+        working-directory: private-source
+        run: |
+          python fetch_events.py
 
-      - name: Commit & push if changed
+      # 6. Validate JSON
+      - name: Validate sports_data.json
+        working-directory: private-source
+        run: |
+          set -e
+
+          test -s sports_data.json
+
+          python -c "
+          import json
+
+          with open('sports_data.json', encoding='utf-8') as f:
+              data = json.load(f)
+
+          if not isinstance(data.get('matches'), list):
+              raise ValueError('Invalid matches format')
+
+          print('JSON validation successful')
+          print('Total matches:', data.get('total_matches'))
+          print('LIVE matches:', data.get('live_match'))
+          print('UPCOMING matches:', data.get('upcoming_match'))
+          print('ENDED matches:', data.get('ended_match'))
+          "
+
+      # 7. Git Configuration
+      - name: Git config
+        working-directory: private-source
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # 8. Commit & Push to Private Repository
+      - name: Commit & Push Private JSON
+        working-directory: private-source
+        run: |
+          set -e
+
           git add sports_data.json
-          if ! git diff --staged --quiet; then
-            git commit -m "update sports data $(date -u +'%Y-%m-%d %H:%M UTC')"
-            git push
-          else
+
+          if git diff --cached --quiet; then
             echo "No changes to commit"
+            exit 0
           fi
+
+          git commit -m "update sports data $(date -u +'%Y-%m-%d %H:%M UTC')"
+
+          git pull --rebase origin main
+
+          git push origin HEAD:main
+
+          echo "Private sports_data.json updated successfully."
