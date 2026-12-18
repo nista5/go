@@ -1,0 +1,39 @@
+name: Fetch Sports Events
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # প্রতি ১৫ মিনিটে
+  workflow_dispatch:          # ম্যানুয়াল রান
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch events
+        run: python fetch_events.py
+
+      - name: Commit & push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sports_data.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update sports data $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          else
+            echo "No changes to commit"
+          fi
