@@ -40,7 +40,6 @@ def is_valid_stream_url(url):
     low = u.lower()
     if low.startswith(("<!doctype", "<html", "<head", "<script")):
         return False
-    # সাধারণত m3u8/mpd/dash/hls থাকে
     return True
 
 
@@ -246,6 +245,13 @@ def main():
     for ev in events:
         streams = stream_map.get(ev.get("id"), [])
         matches.append(build_match(ev, streams))
+
+    # ─── LIVE আগে, তারপর UPCOMING, তারপর ENDED ───
+    status_order = {"LIVE": 0, "UPCOMING": 1, "ENDED": 2}
+    matches.sort(key=lambda m: (
+        status_order.get(m["status"], 3),
+        m["eventInfo"].get("startTime", "")
+    ))
 
     live = sum(1 for m in matches if m["status"] == "LIVE")
     upcoming = sum(1 for m in matches if m["status"] == "UPCOMING")
