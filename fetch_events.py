@@ -18,6 +18,8 @@ HEADERS = {
 BD_OFFSET = timedelta(hours=6)  # বাংলাদেশ সময় UTC+6
 
 
+# ───────────────────────── helpers ─────────────────────────
+
 def fetch_json(url):
     try:
         r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
@@ -27,6 +29,22 @@ def fetch_json(url):
         print(f"[WARN] Failed {url}: {e}")
         return None
 
+
+def is_valid_stream_url(url):
+    """আসল stream URL কি না (HTML/ভুয়া বাদ দিই)"""
+    if not url or not isinstance(url, str):
+        return False
+    u = url.strip()
+    if not u.startswith(("http://", "https://")):
+        return False
+    low = u.lower()
+    if low.startswith(("<!doctype", "<html", "<head", "<script")):
+        return False
+    # সাধারণত m3u8/mpd/dash/hls থাকে
+    return True
+
+
+# ───────────────────────── events ─────────────────────────
 
 def fetch_all_events():
     all_events = []
@@ -56,6 +74,8 @@ def fetch_all_events():
     return all_events
 
 
+# ───────────────────────── streams ─────────────────────────
+
 def resolve_embed(resolver_url, resolver_key, resolver_method="GET"):
     """embed টাইপ স্ট্রিমের আসল playback URL বের করে"""
     if not resolver_url:
@@ -65,16 +85,27 @@ def resolve_embed(resolver_url, resolver_key, resolver_method="GET"):
         r = requests.request(method, resolver_url, headers=HEADERS, timeout=TIMEOUT)
         r.raise_for_status()
 
-        # সাধারণত JSON রেসপন্স হয়
+        text = r.text.strip()
+
+        # HTML পেজ হলে বাদ (আসল stream URL নয়)
+        if text.lower().startswith(("<!doctype", "<html", "<head", "<script")):
+            return None
+
+        # JSON হলে key দিয়ে বের করি
         try:
             j = r.json()
             if resolver_key and resolver_key in j:
-                return j[resolver_key]
+                val = j[resolver_key]
+                if isinstance(val, str) and is_valid_stream_url(val):
+                    return val
+                return None
         except Exception:
             pass
 
-        # JSON না হলে টেক্সট ধরে নিই
-        return r.text.strip() or None
+        # টেক্সট রেসপন্স — URL হলে নিই
+        if is_valid_stream_url(text):
+            return text
+        return None
     except Exception as e:
         print(f"[WARN] embed resolve failed {resolver_url}: {e}")
         return None
@@ -102,7 +133,7 @@ def fetch_streams(endpoint):
                 s.get("resolverKey"),
                 s.get("resolverMethod"),
             )
-            if not resolved:
+            if not is_valid_stream_url(resolved):
                 continue
             item = {
                 "channel_name": name,
@@ -113,7 +144,8 @@ def fetch_streams(endpoint):
             streams.append(item)
             continue
 
-        if not url:
+        # direct টাইপ → URL যাচাই করে নিই
+        if not is_valid_stream_url(url):
             continue
 
         item = {
@@ -131,6 +163,8 @@ def fetch_streams(endpoint):
 
     return streams
 
+
+# ───────────────────────── formatting ─────────────────────────
 
 def to_bd_time(iso_str):
     """ISO UTC → 'DD/MM/YYYY', 'hh:mm:ss AM/PM' (BD time)"""
@@ -176,12 +210,13 @@ def build_match(ev, streams):
     }
 
 
+# ───────────────────────── main ─────────────────────────
+
 def main():
     print("[START] Fetching events...")
     events = fetch_all_events()
     print(f"[INFO] Total events: {len(events)}")
 
-    # stream endpoint গুলো parallel-এ
     tasks = [
         (ev, ev.get("streamsEndpoint"))
         for ev in events
